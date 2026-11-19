@@ -15,6 +15,7 @@ export async function getProductos(req: Request, res: Response) {
   try {
     const {
       q,
+      marca, categoria, precioMin, precioMax,
       idcategoria,
       idmarca,
       estado,
@@ -25,6 +26,10 @@ export async function getProductos(req: Request, res: Response) {
       order,
     } = req.query;
     const result = await listarProductos({
+      marca: typeof marca === "string" ? marca : undefined,
+      categoria: typeof categoria === "string" ? categoria : undefined,
+      precioMin: precioMin === undefined ? undefined : Number(typeof precioMin === "string" && precioMin.trim() ? precioMin : NaN),
+      precioMax: precioMax === undefined ? undefined : Number(typeof precioMax === "string" && precioMax.trim() ? precioMax : NaN),
       q: typeof q === "string" ? q : undefined,
       idcategoria: typeof idcategoria === "string" ? idcategoria : undefined,
       idmarca: typeof idmarca === "string" ? idmarca : undefined,

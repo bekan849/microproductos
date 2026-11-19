@@ -25,6 +25,10 @@ export type ProductoUpdate = {
 };
 
 export type ProductoListQuery = {
+  marca?: string;
+  categoria?: string;
+  precioMin?: number;
+  precioMax?: number;
   q?: string;
   idcategoria?: string;
   idmarca?: string;
@@ -172,6 +176,10 @@ export async function sincronizarEstadoProductoPorStock(idproducto: string) {
 }
 
 export async function listarProductos(query: ProductoListQuery) {
+  for (const price of [query.precioMin, query.precioMax]) {
+    if (price !== undefined && (!Number.isFinite(price) || price < 0)) throw new Error("Precio inválido: debe ser un número mayor o igual a cero");
+  }
+  if (query.precioMin !== undefined && query.precioMax !== undefined && query.precioMin > query.precioMax) throw new Error("El precio mínimo no puede superar el máximo");
   const page = Math.max(1, Number(query.page ?? 1));
   const limitRaw = Number(query.limit ?? 20);
   const limit = Math.min(Math.max(limitRaw, 1), 5000);
@@ -216,6 +224,11 @@ export async function listarProductos(query: ProductoListQuery) {
     .order(orderBy, { ascending })
     .range(from, to);
 
+  const literalPattern = (value: string) => `%${value.trim().replace(/[\\%_]/g, "\\$&")}%`;
+  if (query.marca?.trim()) q = q.ilike("marca_nombre", literalPattern(query.marca));
+  if (query.categoria?.trim()) q = q.ilike("categoria_nombre", literalPattern(query.categoria));
+  if (query.precioMin !== undefined) q = q.gte("precioventa", query.precioMin);
+  if (query.precioMax !== undefined) q = q.lte("precioventa", query.precioMax);
   if (query.idcategoria) q = q.eq("idcategoria", query.idcategoria);
   if (query.idmarca) q = q.eq("idmarca", query.idmarca);
   if (query.estado) q = q.eq("estado", query.estado);
