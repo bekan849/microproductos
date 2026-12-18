@@ -175,6 +175,39 @@ export async function sincronizarEstadoProductoPorStock(idproducto: string) {
   return data;
 }
 
+const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
+const searchKey = (text: string) =>
+  text.trim().toLowerCase().normalize("NFD").replace(/\u0301/g, "").normalize("NFC").replace(/\s+/g, " ");
+
+const vowels: Record<string, string> = { a: "[aá]", e: "[eé]", i: "[ií]", o: "[oó]", u: "[uú]" };
+function literalRegex(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[aeiou]/g, c => vowels[c]);
+}
+
+function productPattern(term: string) {
+  const key = searchKey(term);
+  const words = key.split(" ").filter((word, i, all) =>
+    !i || i === all.length - 1 || !["de", "del", "la", "el"].includes(word));
+  // En una consulta unida no sabemos dónde estaba el espacio original.
+  // Acotar la expansión para no generar URLs excesivas con textos largos.
+  const gap = "[ -]*(de[l]? +|la +|el +)?";
+  if (words.length === 1 && /^[a-zñ0-9]{2,24}$/.test(key)) {
+    return Array.from(key, literalRegex).join(gap);
+  }
+  return words.map(literalRegex).join(gap);
+}
+
+async function matchingCategories(text: string) {
+  const key = searchKey(text);
+  // Admitir vocales acentuadas en la consulta y verificar el nombre completo después.
+  const prefix = escapeLike(key).replace(/[aeiou]/g, "_");
+  const { data, error } = await supabaseAdmin.from("categorias")
+    .select("idcategoria,nombre").ilike("nombre", prefix + "%");
+  if (error) throw new Error(error.message);
+  const names = new Set([key, key + (/[aeiou]$/.test(key) ? "s" : "es")]);
+  return (data ?? []).filter(c => names.has(searchKey(c.nombre))).map(c => c.idcategoria);
+}
+
 export async function listarProductos(query: ProductoListQuery) {
   for (const price of [query.precioMin, query.precioMax]) {
     if (price !== undefined && (!Number.isFinite(price) || price < 0)) throw new Error("Precio inválido: debe ser un número mayor o igual a cero");
@@ -222,11 +255,20 @@ export async function listarProductos(query: ProductoListQuery) {
       { count: "exact" }
     )
     .order(orderBy, { ascending })
+    .order("idproducto", { ascending: true })
     .range(from, to);
 
-  const literalPattern = (value: string) => `%${value.trim().replace(/[\\%_]/g, "\\$&")}%`;
+  const literalPattern = (value: string) => "%" + escapeLike(value.trim()) + "%";
+  const category = query.categoria?.trim();
+  const term = query.q?.trim();
+  if (category) {
+    const exact = literalRegex(searchKey(category)).replace(/ /g, " +");
+    q = q.filter("categoria_nombre", "imatch", "^ *" + exact + " *$");
+  }
+  const ids = term && !category && !query.idcategoria && !/\s/.test(term)
+    ? await matchingCategories(term) : [];
+  if (ids.length) q = q.in("idcategoria", ids);
   if (query.marca?.trim()) q = q.ilike("marca_nombre", literalPattern(query.marca));
-  if (query.categoria?.trim()) q = q.ilike("categoria_nombre", literalPattern(query.categoria));
   if (query.precioMin !== undefined) q = q.gte("precioventa", query.precioMin);
   if (query.precioMax !== undefined) q = q.lte("precioventa", query.precioMax);
   if (query.idcategoria) q = q.eq("idcategoria", query.idcategoria);
@@ -237,12 +279,10 @@ export async function listarProductos(query: ProductoListQuery) {
     q = q.gt("stock", 0);
   }
 
-  if (query.q && query.q.trim()) {
-    const term = query.q.trim();
-
-    q = q.or(
-      `nombre.ilike.%${term}%,codigoprod.ilike.%${term}%,descripcion.ilike.%${term}%,categoria_nombre.ilike.%${term}%,marca_nombre.ilike.%${term}%`
-    );
+  if (term && !ids.length) {
+    const pattern = JSON.stringify(productPattern(term));
+    q = q.or(["nombre", "codigoprod", "descripcion", "categoria_nombre", "marca_nombre"]
+      .map(field => field + ".imatch." + pattern).join(","));
   }
 
   const { data, error, count } = await q;
