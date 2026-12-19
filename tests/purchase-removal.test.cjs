@@ -21,7 +21,27 @@ test('Corrección atómica por lote en compras de empresa',async t=>{
       VALUES ('${id(6)}','${id(3)}','${id(4)}',3,3,73),('${id(7)}','${id(3)}','${id(5)}',2,1,50);
     INSERT INTO detalle_venta_lote(iddetallecompra,cantidad) VALUES ('${id(7)}',1);
   `);
-  await db.exec(fs.readFileSync(path.join(__dirname,'../supabase/migrations/202612180001_eliminar_linea_compra.sql'),'utf8'));
+  await db.exec(`
+    CREATE FUNCTION bloquear_borrado_completada() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF EXISTS(SELECT 1 FROM public.compra WHERE idcompra=OLD.idcompra AND estado='COMPLETADA') THEN
+        RAISE EXCEPTION 'No se puede eliminar detalle_compra: la compra está COMPLETADA';
+      END IF;
+      RETURN OLD;
+    END $$;
+    CREATE TRIGGER bloquear_detalle_compra_si_completada BEFORE DELETE ON detalle_compra
+      FOR EACH ROW EXECUTE FUNCTION bloquear_borrado_completada();
+    CREATE FUNCTION actualizar_total() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      UPDATE public.compra SET total=(SELECT coalesce(sum(subtotal),0) FROM public.detalle_compra
+        WHERE idcompra=OLD.idcompra) WHERE idcompra=OLD.idcompra;
+      RETURN OLD;
+    END $$;
+    CREATE TRIGGER t_detalle_compra_recalcular_total AFTER DELETE ON detalle_compra
+      FOR EACH ROW EXECUTE FUNCTION actualizar_total();
+  `);
+  for (const file of ['202612180001_eliminar_linea_compra.sql','202612190001_retirar_lote_con_bloqueo.sql'])
+    await db.exec(fs.readFileSync(path.join(__dirname,'../supabase/migrations',file),'utf8'));
   const remove=async({company=1,user=2,line=6,state='COMPLETADA',subtotal=219}={})=>
     (await run('SELECT eliminar_linea_compra_empresa($1,$2,$3,$4,$5,$6) AS result',
      [id(company),id(user),id(3),id(line),state,JSON.stringify({idproducto:id(4),cantidad:3,subtotal})]))[0].result;
@@ -45,6 +65,7 @@ test('Corrección atómica por lote en compras de empresa',async t=>{
     await assert.rejects(remove(),/fallo/);
     assert.equal((await run('select stock from productos where idproducto=$1',[id(4)]))[0].stock,3);
     assert.equal((await run('select * from detalle_compra')).length,2);
+    assert.equal((await run('select estado from compra'))[0].estado,'COMPLETADA');
     await db.exec('ALTER TABLE compra DROP CONSTRAINT fallo');
   });
   await t.test('Retira solo la línea intacta y evita el doble descuento',async()=>{
