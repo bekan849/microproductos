@@ -177,19 +177,20 @@ export async function editarLineaCompra(
 
 export async function eliminarLineaCompra(
   idcompra: string,
-  iddetallecompra: string
+  iddetallecompra: string,
+  confirmacion?: { estado?: string; idproducto?: string; cantidad?: number; subtotal?: number }
 ) {
-  await assertCompraEditable(idcompra);
-
-  const { error } = await supabaseAdmin
-    .from("detalle_compra")
-    .delete()
-    .eq("iddetallecompra", iddetallecompra)
-    .eq("idcompra", idcompra);
-
+  const { data, error } = await supabaseAdmin.rpc("eliminar_linea_compra_empresa", {
+    p_idcompra: idcompra,
+    p_iddetalle: iddetallecompra,
+    p_estado: confirmacion?.estado ?? "PENDIENTE",
+    p_confirmacion: {
+      idproducto: confirmacion?.idproducto,
+      cantidad: confirmacion?.cantidad,
+      subtotal: confirmacion?.subtotal,
+    },
+  });
+  if (error?.code === "PGRST202") throw new Error("Falta instalar la actualización SQL de detalles de compra.");
   if (error) throw new Error(error.message);
-
-  await recalcularTotalCompra(idcompra);
-
-  return { ok: true };
+  return data;
 }

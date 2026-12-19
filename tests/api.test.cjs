@@ -46,6 +46,23 @@ test('API de productos integra permisos, RPC y usuario autenticado',async t=>{
       const response=await request('/api/ventas/registrar-completa',['ventas.crear'],{items:[{idproducto:'producto',cantidad:1,precioventa:5}]});
       assert.equal(response.status,400);assert.match((await response.json()).message,/migración/);assert.equal(calls.length,1);rpcError=null;
     });
+    await t.test('Eliminar un lote exige compras.editar y solo transmite la identidad verificada',async()=>{
+      calls=[];
+      const remove=async permissions=>{
+        serverPermissions=permissions;
+        return fetch(base+'/api/compras/c1/detalles/d1',{
+          method:'DELETE',headers:{Authorization:'Bearer '+token(permissions),'Content-Type':'application/json'},
+          body:JSON.stringify({idempresa:'otra',idusuario:'otro',estado:'COMPLETADA',idproducto:'p1',cantidad:3,subtotal:219})
+        });
+      };
+      assert.equal((await remove(['compras.ver'])).status,403);
+      assert.equal(calls.length,0);
+      assert.equal((await remove(['compras.editar'])).status,200);
+      assert.deepEqual(calls,[{name:'eliminar_linea_compra_empresa',args:{
+        p_idempresa:company,p_idusuario:actor,p_idcompra:'c1',p_iddetalle:'d1',p_estado:'COMPLETADA',
+        p_confirmacion:{idproducto:'p1',cantidad:3,subtotal:219}
+      }}]);
+    });
     await t.test('Compra completa usa una RPC con identidad y empresa verificadas',async()=>{
       calls=[];const response=await request('/api/compras/registrar-completa',['compras.crear'],{idusuario:'ajeno',idproveedor:'proveedor',items:[{idproducto:'producto',cantidad:2,preciocosto:10}]});
       assert.equal(response.status,201);assert.equal(calls.length,1);assert.equal(calls[0].name,'registrar_compra_empresa');

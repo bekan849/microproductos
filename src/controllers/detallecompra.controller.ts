@@ -45,7 +45,7 @@ export async function putDetalleCompra(req: ReqDetalle, res: Response) {
 
 export async function deleteDetalleCompra(req: ReqDetalle, res: Response) {
   try {
-    const data = await eliminarLineaCompra(req.params.id, req.params.iddetalle);
+    const data = await eliminarLineaCompra(req.params.id, req.params.iddetalle, req.body);
     return res.json({
       ok: true,
       data,
